@@ -24,6 +24,8 @@
   history: number of recent runs to show.
 .PARAMETER Delete
   trash: delete the items now (all, or the names given) instead of listing them.
+.PARAMETER Yes
+  run: skip the interactive warning shown when not under systemd or tmux/screen.
 .EXAMPLE
   pwsh sequencer.ps1 plan
 .EXAMPLE
@@ -44,6 +46,7 @@ param(
     [int]$Limit = 20,
     [switch]$Delete,
     [switch]$Now,
+    [switch]$Yes,
     [switch]$Help
 )
 
@@ -86,14 +89,15 @@ function Show-Usage {
 backup sequencer
 
 Usage:
-  pwsh sequencer.ps1 <command> [<run>...] [-ConfigPath <path>] [-ForceWindow] [-ForceAllJobs] [-Limit <n>] [-Delete] [-Now]
+  pwsh sequencer.ps1 <command> [<run>...] [-ConfigPath <path>] [-ForceWindow] [-ForceAllJobs] [-Limit <n>] [-Delete] [-Now] [-Yes]
 
 Commands:
   plan      Show the ordered plan (no side effects). Inside the window it evaluates
             now; outside it evaluates the next window open (what tonight will do).
             plan -Now forces now; plan <ISO instant> evaluates that time.
   validate  Check each service's config and prerequisites; run nothing (exit 1 if any invalid)
-  run       Execute the plan
+  run       Execute the plan. Outside systemd/tmux it warns first (an interrupted run
+            can leave a service down); -Yes skips the prompt
   status    The run in progress (step, elapsed), or the last run if idle
   show      Detail of runs: show [latest | <run id> | <unique end of id>]...
   history   Show recent run summaries (newest first, incl. running/interrupted)
@@ -193,6 +197,24 @@ switch ($Command) {
         }
     }
     'run' {
+        # interactive-run guard: a run that is neither under systemd nor inside
+        # tmux/screen can be killed by Ctrl-C, a closed terminal or a lost connection.
+        # bseq aborts cleanly (it never restarts services), but the service it was
+        # mid-backup on is then left down. Warn; on a real terminal, ask for consent.
+        $managed = [bool]$env:INVOCATION_ID -or [bool]$env:JOURNAL_STREAM   # under systemd
+        $inMux = [bool]$env:TMUX -or [bool]$env:STY
+        if (-not $Yes -and -not $managed -and -not $inMux) {
+            Write-Host 'Warning: this run is not under systemd and not inside tmux/screen.'
+            Write-Host 'Ctrl-C, a closed terminal or a lost connection will interrupt it, leaving a'
+            Write-Host 'service that was mid-backup stopped (see help/manual-runs.md to recover it).'
+            if ([Console]::IsInputRedirected) {
+                Write-Host 'Proceeding (stdin is not a terminal). Pass -Yes to silence this warning.'
+            }
+            else {
+                $ans = Read-Host 'Running inside tmux/screen is safer. Type "yes" to proceed'
+                if ($ans -ne 'yes') { Write-Host 'aborted'; exit 1 }
+            }
+        }
         # the engine narrates the run live; here we only send the email report
         $InformationPreference = 'Continue'   # the run's narration lines
         $runId = Invoke-BackupRun -Config $Config -Paths $Paths -ForceWindow:$ForceWindow -ForceAllJobs:$ForceAllJobs

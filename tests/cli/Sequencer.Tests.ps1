@@ -33,7 +33,9 @@ BeforeAll {
         }
         foreach ($k in $vars.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $vars[$k]) }
         try {
-            $out = & pwsh -NoProfile -NonInteractive -File $script:Sequencer @CliArgs 2>&1 | Out-String
+            # feed empty stdin so the interactive-run guard sees a non-terminal and
+            # never blocks on Read-Host (IsInputRedirected is true for a piped stdin)
+            $out = '' | & pwsh -NoProfile -NonInteractive -File $script:Sequencer @CliArgs 2>&1 | Out-String
             return @{ Out = $out; Exit = $LASTEXITCODE }
         }
         finally {
@@ -103,6 +105,41 @@ Describe 'CLI run under journald' {
         $r.Out | Should -Match '(?m)^[0-9a-f]{4}  app {17}-\s+end\s+ok'
         $r.Out | Should -Not -Match '(?m)^\d{4}-\d\d-\d\d -'
         $r.Out | Should -Not -Match '(?m)^[0-9a-f]{4}  \d\d:\d\d:\d\d'
+    }
+}
+
+Describe 'CLI run interactive guard' {
+    BeforeAll {
+        $script:guardSaved = @{ INVOCATION_ID = $env:INVOCATION_ID; JOURNAL_STREAM = $env:JOURNAL_STREAM; TMUX = $env:TMUX; STY = $env:STY }
+    }
+    AfterAll {
+        foreach ($k in $guardSaved.Keys) { [Environment]::SetEnvironmentVariable($k, $guardSaved[$k]) }
+    }
+    BeforeEach {
+        # a bare terminal: not under systemd, not in tmux/screen
+        foreach ($k in 'INVOCATION_ID', 'JOURNAL_STREAM', 'TMUX', 'STY') { [Environment]::SetEnvironmentVariable($k, $null) }
+    }
+
+    It 'warns outside systemd/tmux but still runs (stdin not a terminal)' {
+        $e = New-CliEnv -Name 'guard-warn' -Services @{ app = $mockSvc }
+        $r = Invoke-Cli $e @('run', '-ForceWindow')
+        $r.Out | Should -Match 'not under systemd and not inside tmux/screen'
+        $r.Out | Should -Match 'Proceeding \(stdin is not a terminal\)'
+        (Invoke-Cli $e @('history')).Out | Should -Match 'ok='   # it ran
+    }
+
+    It '-Yes skips the warning' {
+        $e = New-CliEnv -Name 'guard-yes' -Services @{ app = $mockSvc }
+        $r = Invoke-Cli $e @('run', '-ForceWindow', '-Yes')
+        $r.Out | Should -Not -Match 'not under systemd'
+        (Invoke-Cli $e @('history')).Out | Should -Match 'ok='
+    }
+
+    It 'does not warn under systemd (INVOCATION_ID set)' {
+        $e = New-CliEnv -Name 'guard-systemd' -Services @{ app = $mockSvc }
+        [Environment]::SetEnvironmentVariable('INVOCATION_ID', 'abc123')
+        $r = Invoke-Cli $e @('run', '-ForceWindow')
+        $r.Out | Should -Not -Match 'not under systemd'
     }
 }
 

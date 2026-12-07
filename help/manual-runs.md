@@ -15,16 +15,24 @@ backup. Anything that kills or freezes the run in between leaves a service down:
 
 | What happens | Effect on the run |
 |---|---|
-| Ctrl-C | killed in the middle of a step |
-| Ctrl-Z | suspended: everything stops, a stopped service stays down until `fg` |
-| SSH connection lost, laptop asleep, terminal closed | killed (the terminal's hangup reaches the run) |
+| Ctrl-C (SIGINT) | the run aborts cleanly - it records the interruption and releases the lock, but does not restart the service it was mid-backup on |
+| Ctrl-Z (SIGTSTP) | suspended: everything stops, a stopped service stays down until `fg` |
+| SSH connection lost, laptop asleep, terminal closed (SIGHUP) | the run aborts cleanly, same as Ctrl-C |
 
-The sequencer does not catch any of these yet. So: always inside *tmux* or *screen*.
-They keep the run going on the server whatever happens to your connection; you
-come back to it later.
+bseq catches the signals it can (SIGINT/SIGHUP/SIGTERM) and aborts safely rather
+than dying mid-step: it never leaves the lock stale, and it never restarts services
+on its own (it is a backup tool, not a service manager). But a service that was
+mid-backup is still left stopped - you bring it back with `bseq step start <service>`.
+Ctrl-Z is not caught (suspending is the shell's job). So: always run inside *tmux*
+or *screen*. They keep the run going on the server whatever happens to your
+connection; you come back to it later.
 
-If it happened anyway: [Stopping a run](systemd.md#stopping-a-run) says how to
-recover.
+Outside tmux/screen and outside systemd, `bseq run` warns about this first and asks
+you to confirm (type `yes`); `-Yes` skips the prompt for scripted runs.
+
+If a run was interrupted anyway: [Following runs](following-runs.md#an-interrupted-run)
+says how to spot it and recover; [Stopping a run](systemd.md#stopping-a-run) covers
+stopping one under systemd.
 
 
 tmux
