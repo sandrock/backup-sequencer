@@ -1540,6 +1540,8 @@ function Get-RunStates {
     $starts = @($Events | Where-Object { $_.type -eq 'run.begin' })
     $ends = @{}
     foreach ($e in @($Events | Where-Object { $_.type -eq 'run.end' })) { $ends[[string]$e.runId] = $e }
+    $acked = @{}
+    foreach ($e in @($Events | Where-Object { $_.type -eq 'run.acknowledged' })) { $acked[[string]$e.runId] = $true }
     $holder = Get-LockHolder -LockPath $LockPath
     $out = @()
     for ($i = 0; $i -lt $starts.Count; $i++) {
@@ -1548,12 +1550,13 @@ function Get-RunStates {
         $end = if ($ends.ContainsKey($id)) { $ends[$id] } else { $null }
         $state = if ($end) { 'finished' } elseif ($i -eq $starts.Count - 1 -and $holder) { 'running' } else { 'interrupted' }
         $out += [pscustomobject]@{
-            RunId   = $id
-            Start   = $s.ts
-            End     = if ($end) { $end.ts } else { $null }
-            State   = $state
-            Pid     = if ($state -eq 'running') { $holder } else { $null }
-            Summary = if ($end -and (Test-HasProp $end 'summary')) { $end.summary } else { $null }
+            RunId        = $id
+            Start        = $s.ts
+            End          = if ($end) { $end.ts } else { $null }
+            State        = $state
+            Pid          = if ($state -eq 'running') { $holder } else { $null }
+            Summary      = if ($end -and (Test-HasProp $end 'summary')) { $end.summary } else { $null }
+            Acknowledged = $acked.ContainsKey($id)
         }
     }
     return $out
@@ -1717,7 +1720,8 @@ function Format-RunDetail {
             $lines += ("{0}RUNNING  run {1}  since {2} ({3})  pid {4}" -f $Prefix, $run.RunId, (Format-EventTime $run.Start), (& $since $run.Start), $run.Pid)
         }
         'interrupted' {
-            $lines += ("{0}INTERRUPTED  run {1}  started {2}; no end recorded and no process holds the lock" -f $Prefix, $run.RunId, (Format-EventTime $run.Start))
+            $ack = if ((Test-HasProp $run 'Acknowledged') -and $run.Acknowledged) { ' (acknowledged)' } else { '' }
+            $lines += ("{0}INTERRUPTED  run {1}  started {2}; no end recorded and no process holds the lock{3}" -f $Prefix, $run.RunId, (Format-EventTime $run.Start), $ack)
         }
         default {
             $dur = Format-Duration ((([datetime]$run.End).ToUniversalTime() - ([datetime]$run.Start).ToUniversalTime()).TotalSeconds)
@@ -1809,7 +1813,10 @@ function Format-RunHistoryLine {
         'running' {
             return ("{0}  {1}  RUNNING ({2})  [{3}]" -f (Format-EventTime $run.Start), $run.RunId, (Format-Duration (($Now.ToUniversalTime() - ([datetime]$run.Start).ToUniversalTime()).TotalSeconds)), $svcStr)
         }
-        'interrupted' { return ("{0}  {1}  INTERRUPTED  [{2}]" -f (Format-EventTime $run.Start), $run.RunId, $svcStr) }
+        'interrupted' {
+            $ack = if ((Test-HasProp $run 'Acknowledged') -and $run.Acknowledged) { ' (acknowledged)' } else { '' }
+            return ("{0}  {1}  INTERRUPTED{3}  [{2}]" -f (Format-EventTime $run.Start), $run.RunId, $svcStr, $ack)
+        }
         default {
             $sum = $run.Summary
             return ("{0}  {1}  ok={2} failed={3} planned={4}  [{5}]{6}" -f (Format-EventTime $run.End), $run.RunId, $sum.ok, $sum.failed, $sum.planned, $svcStr, $mail)

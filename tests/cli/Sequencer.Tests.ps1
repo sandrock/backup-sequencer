@@ -79,9 +79,9 @@ Describe 'CLI with no runs yet' {
     }
 
     It 'refuses an unexpected positional argument' {
-        $r = Invoke-Cli $empty @('plan', 'oops')
+        $r = Invoke-Cli $empty @('status', 'oops')
         $r.Exit | Should -Be 2
-        $r.Out | Should -Match "Unexpected argument\(s\) for 'plan': oops"
+        $r.Out | Should -Match "Unexpected argument\(s\) for 'status': oops"
     }
 
     It 'run outside the window does nothing without -ForceWindow' {
@@ -233,6 +233,52 @@ Describe 'CLI after runs' {
         $r.Exit | Should -Be 1
         $r.Out | Should -Match "no run matches 'zzzz'"
         $r.Out | Should -Match ("run " + [regex]::Escape($runIds[1]))
+    }
+}
+
+Describe 'CLI ack' {
+    BeforeEach {
+        # a fresh env with two interrupted runs seeded directly in the event log
+        # (run.begin with no run.end, and no lock held -> interrupted)
+        $script:ackEnv = New-CliEnv -Name ('ack-' + [guid]::NewGuid().ToString('n').Substring(0, 6)) -Services @{ app = $mockSvc }
+        New-Item -ItemType Directory -Force -Path $ackEnv.Var | Out-Null
+        $script:ackEv = Join-Path $ackEnv.Var 'events.jsonl'
+        $t = [datetime]::new(2026, 12, 1, 19, 0, 0, [System.DateTimeKind]::Utc)
+        $w = { param([int]$sec, [string]$type, [hashtable]$p)
+            $o = [ordered]@{ ts = $t.AddSeconds($sec).ToString('yyyy-MM-ddTHH:mm:ssZ'); type = $type }
+            foreach ($k in $p.Keys) { $o[$k] = $p[$k] }
+            Add-Content -LiteralPath $ackEv -Value ($o | ConvertTo-Json -Compress) }
+        & $w 0 'run.begin' @{ runId = '20261201-190000-aaaa' }
+        & $w 100 'run.begin' @{ runId = '20261201-190140-bbbb' }
+    }
+
+    It 'acknowledges the latest interrupted run' {
+        $r = Invoke-Cli $ackEnv @('ack', 'latest')
+        $r.Exit | Should -Be 0
+        $r.Out | Should -Match 'acknowledged run 20261201-190140-bbbb'
+        @(Get-BackupEvents -EventsPath $ackEv | Where-Object { $_.type -eq 'run.acknowledged' -and $_.runId -eq '20261201-190140-bbbb' }).Count | Should -Be 1
+    }
+
+    It 'is idempotent: a second ack of the same run adds no event' {
+        Invoke-Cli $ackEnv @('ack', 'aaaa') | Out-Null
+        $r = Invoke-Cli $ackEnv @('ack', 'aaaa')
+        $r.Exit | Should -Be 0
+        $r.Out | Should -Match 'already acknowledged'
+        @(Get-BackupEvents -EventsPath $ackEv | Where-Object { $_.type -eq 'run.acknowledged' }).Count | Should -Be 1
+    }
+
+    It 'refuses to acknowledge a finished run' {
+        & $w 200 'run.begin' @{ runId = '20261201-190500-cccc' }
+        & $w 205 'run.end' @{ runId = '20261201-190500-cccc'; summary = @{ ok = 1; failed = 0; planned = 1 } }
+        $r = Invoke-Cli $ackEnv @('ack', 'cccc')
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'run 20261201-190500-cccc is finished, nothing to acknowledge'
+    }
+
+    It 'rejects more than one run reference' {
+        $r = Invoke-Cli $ackEnv @('ack', 'aaaa', 'bbbb')
+        $r.Exit | Should -Be 2
+        $r.Out | Should -Match 'ack takes one run'
     }
 }
 

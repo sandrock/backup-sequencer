@@ -94,6 +94,8 @@ Commands:
   status    The run in progress (step, elapsed), or the last run if idle
   show      Detail of runs: show [latest | <run id> | <unique end of id>]...
   history   Show recent run summaries (newest first, incl. running/interrupted)
+  ack       Acknowledge an interrupted run: ack [latest | <run id> | <end of id>]
+            so status / the report mail stop reporting it (history still shows it)
   trash     What the spool's trash/ holds and where it came from; -Delete [<name>...]
             deletes it now (all, or the names given; refused during a run)
   test-notify  Mail the last run's report now, marked [test], to check the notify
@@ -138,9 +140,9 @@ $Paths = @{
     SpoolRoot  = $SpoolRoot
 }
 
-# only 'show' and 'trash' take positional arguments; anywhere else they're a typo
+# only these commands take positional arguments; anywhere else they're a typo
 # (e.g. a misspelled switch), so refuse rather than silently ignore them
-if ($RunRef -and $Command -notin @('show', 'trash')) {
+if ($RunRef -and $Command -notin @('show', 'trash', 'ack')) {
     Write-Host "Unexpected argument(s) for '$Command': $($RunRef -join ' ')"
     exit 2
 }
@@ -191,6 +193,22 @@ switch ($Command) {
             Write-Host 'Validation found problems; fix the config before the next run.'
             exit 1
         }
+    }
+    'ack' {
+        # mark an interrupted run acknowledged, so status/mail stop reporting it
+        $events = @(Get-BackupEvents -EventsPath $Paths.EventsPath)
+        $runs = @(Get-RunStates -Events $events -LockPath $Paths.LockPath)
+        $refs = @($RunRef | Where-Object { $_ })
+        if ($refs.Count -gt 1) { Write-Host 'ack takes one run'; exit 2 }
+        $ref = if ($refs.Count) { $refs[0] } else { 'latest' }
+        try { $run = Resolve-RunRef -Runs $runs -Ref $ref }
+        catch { Write-Host $_.Exception.Message; exit 1 }
+        if ($run.State -ne 'interrupted') {
+            Write-Host ("run {0} is {1}, nothing to acknowledge" -f $run.RunId, $run.State); exit 1
+        }
+        if ($run.Acknowledged) { Write-Host ("run {0} already acknowledged" -f $run.RunId); return }
+        Add-BackupEvent -EventsPath $Paths.EventsPath -Type 'run.acknowledged' -Props @{ runId = $run.RunId }
+        Write-Host ("acknowledged run {0}" -f $run.RunId)
     }
     'status' {
         $events = @(Get-BackupEvents -EventsPath $Paths.EventsPath)

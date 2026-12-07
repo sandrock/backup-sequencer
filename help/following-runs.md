@@ -186,6 +186,20 @@ Nothing else needs cleaning up. The next backup of that service discards the
 half-finished working dirs it left in the spool, and a service without a successful
 backup stays due, so it is retried automatically.
 
+### Acknowledging an interrupted run
+
+Once you have dealt with an interrupted run, acknowledge it so `status` and the
+report mail stop reporting it:
+
+```sh
+bseq ack 1a2b          # latest | <run id> | any unique ending of the id
+```
+
+This writes a `run.acknowledged` marker to the event log; the run still shows as
+`INTERRUPTED (acknowledged)` in `bseq show` and `bseq history` — the log always
+tells the truth — but it no longer nags. `ack` only accepts an interrupted run
+(acknowledging a finished one is refused).
+
 
 bseq show
 ----------------------------------------------------------------

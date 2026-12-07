@@ -64,6 +64,19 @@ Describe 'run status and detail (status / show / history)' {
         ((Get-RunStates -Events $events -LockPath $lock) | ForEach-Object { $_.State }) -join ',' | Should -Be 'finished,interrupted,interrupted'
     }
 
+    It 'marks a run acknowledged from a run.acknowledged event' {
+        & $addEv $ev (& $iso 0) 'run.begin' @{ runId = 'r-0001' }
+        & $addEv $ev (& $iso 10) 'run.begin' @{ runId = 'r-0002' }
+        & $addEv $ev (& $iso 11) 'run.acknowledged' @{ runId = 'r-0002' }
+        $events = @(Get-BackupEvents -EventsPath $ev)
+        $states = @(Get-RunStates -Events $events -LockPath $lock)   # no lock: both interrupted
+        $states[0].Acknowledged | Should -BeFalse
+        $states[1].Acknowledged | Should -BeTrue
+        # the interrupted line shows the marker only for the acknowledged run
+        (Format-RunDetail -Detail (Get-RunDetail -Events $events -Run $states[1])) -join "`n" | Should -Match 'INTERRUPTED.*\(acknowledged\)'
+        (Format-RunDetail -Detail (Get-RunDetail -Events $events -Run $states[0])) -join "`n" | Should -Not -Match '\(acknowledged\)'
+    }
+
     It 'resolves a run by latest, full id or unique ending' {
         $runs = @(
             [pscustomobject]@{ RunId = '20261117-152140-332d' },
