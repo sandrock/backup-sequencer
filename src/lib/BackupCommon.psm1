@@ -744,6 +744,19 @@ function Get-SpoolConfigProblems {
     return @($problems)
 }
 
+$script:OnInterruptModes = @('abort')
+
+function Get-InterruptConfigProblems {
+    # Validate the top-level `onInterrupt` key. Only 'abort' is accepted for now
+    # (the engine aborts and records on a signal, never restarts services). 'recover'
+    # (best-effort restart except on shutdown) is reserved but not implemented.
+    param([Parameter(Mandatory)]$Config)
+    if (-not (Test-HasProp $Config 'onInterrupt')) { return @() }
+    $v = [string]$Config.onInterrupt
+    if ($script:OnInterruptModes -contains $v) { return @() }
+    return @("onInterrupt: unknown value '$v' (use: $($script:OnInterruptModes -join ', '); 'recover' is not implemented yet)")
+}
+
 function Get-SpoolRoot {
     # spool.path from the config, else -Default (an empty path counts as unset)
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)][string]$Default)
@@ -924,6 +937,57 @@ function Clear-Trash {
 
 # --- run orchestration ------------------------------------------------------
 
+# --- interruption (safe abort) ----------------------------------------------
+# bseq is a backup tool, not a service manager. On a signal (SIGTERM from
+# systemctl stop / shutdown, SIGINT from Ctrl-C, SIGHUP from a lost terminal) the
+# run ABORTS at the next step boundary and records a run.interrupted event; it runs
+# NO recovery of its own - that would assume a recipe's 'start' is both present and
+# safe (it isn't, for a shutdown or a non-docker recipe). A service left mid-backup
+# is flagged for the admin, who recovers with `bseq step start`. The `onInterrupt`
+# config key reserves this behaviour ('abort', the only value for now); a future
+# 'recover' mode is a separate feature. See docs/architecture.md.
+$script:Interrupt = @{ Requested = $false; Signal = $null }
+
+function Reset-SequencerInterrupt {
+    $script:Interrupt = @{ Requested = $false; Signal = $null }
+}
+
+function Request-SequencerInterrupt {
+    # Flip the abort flag. Called by the signal handler (and by tests). Minimal on
+    # purpose: the handler thread does almost nothing; the run loop acts on the flag.
+    param([string]$Signal = 'signal')
+    $script:Interrupt.Requested = $true
+    if (-not $script:Interrupt.Signal) { $script:Interrupt.Signal = $Signal }
+}
+
+function Test-InterruptRequested { return [bool]$script:Interrupt.Requested }
+
+function Register-SequencerSignalHandlers {
+    # Register SIGTERM/SIGINT/SIGHUP handlers that ask the run loop to abort and
+    # suppress the default termination (so the loop can record and release the lock).
+    # Returns the registrations to dispose in a finally; @() when unavailable.
+    $type = 'System.Runtime.InteropServices.PosixSignalRegistration' -as [type]
+    if (-not $type) { return @() }
+    $handler = [System.Action[System.Runtime.InteropServices.PosixSignalContext]] {
+        param($ctx)
+        try {
+            $ctx.Cancel = $true
+            $script:Interrupt.Requested = $true
+            if (-not $script:Interrupt.Signal) { $script:Interrupt.Signal = [string]$ctx.Signal }
+        }
+        catch { }
+    }
+    $regs = @()
+    foreach ($sig in @('SIGTERM', 'SIGINT', 'SIGHUP')) {
+        try {
+            $posix = [System.Runtime.InteropServices.PosixSignal]::$sig
+            $regs += $type::Create($posix, $handler)
+        }
+        catch { }
+    }
+    return $regs
+}
+
 function Invoke-BackupRun {
     # Narration goes to the Information stream (progress) and Warning stream
     # (notable events). Callers choose visibility via -InformationAction /
@@ -936,6 +1000,7 @@ function Invoke-BackupRun {
         [switch]$ForceAllJobs                      # skip the fit check: attempt every job (no deferral)
     )
     Reset-RunOutput
+    Reset-SequencerInterrupt
     $lockInfo = @{}
     if (-not (Enter-SequencerLock -LockPath $Paths.LockPath -Info $lockInfo)) {
         Write-RunLine -RunId '' -Event 'skip' -Status 'WARN' -Detail ("another run is in progress (pid {0}); exiting" -f (Get-LockHolder -LockPath $Paths.LockPath))
@@ -945,6 +1010,8 @@ function Invoke-BackupRun {
     $toolEnv = @{ NO_COLOR = '1'; COMPOSE_ANSI = 'never'; COMPOSE_PROGRESS = 'plain' }
     $savedEnv = @{}
     foreach ($k in $toolEnv.Keys) { $savedEnv[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $toolEnv[$k]) }
+    # abort cleanly on a signal: the loop checks the flag between steps/services
+    $signalRegs = Register-SequencerSignalHandlers
     try {
         $runId = New-RunId
         $runClock = [System.Diagnostics.Stopwatch]::StartNew()
@@ -981,6 +1048,9 @@ function Invoke-BackupRun {
 
         $okCount = 0
         $failCount = 0
+        $aborted = $false         # a signal asked us to stop; abort without recovery (2a)
+        $abortService = $null     # service left mid-backup when the signal arrived
+        $abortStep = $null        # step it was on
         $ranGuaranteed = $false   # has a non-mandatory job started this run? (fluid: >=1 per window)
         # coverage grace: treat a service as covered only if it is comfortably inside its
         # period, not right at the edge. A ~daily timer fires at ~24h intervals; with no
@@ -990,6 +1060,9 @@ function Invoke-BackupRun {
         $coverageMargin = 0.02
         if (Test-HasProp $Config 'coverageMargin') { $coverageMargin = [double]$Config.coverageMargin }
         foreach ($plannedJob in $plan) {
+            # a signal arrived between services: stop starting new work (no service is
+            # mid-backup here, so nothing to flag), abort below without running recovery
+            if (Test-InterruptRequested) { $aborted = $true; break }
             # hard window gate: never START work past close (a running job may overrun)
             if (-not $ForceWindow -and -not (Test-WithinWindow -Open $Config.window.open -Close $Config.window.close)) {
                 Add-BackupEvent -EventsPath $Paths.EventsPath -Type 'run.windowclosed' -Props @{ runId = $runId }
@@ -1115,6 +1188,17 @@ function Invoke-BackupRun {
                     -Service $serviceName -Step $stepName -Action $action -Retries $retries
                 if ($r -ne 'ok' -and -not $failedStep) { $failedStep = $stepName }
                 if ($r -ne 'ok' -and -not $always) { $failed = $true }
+                # a signal arrived during this step: abort now. We do NOT fall through to
+                # the remaining steps or alwaysRun recovery - bseq leaves the service as it
+                # is and the admin recovers (bseq step start). The step just ran recorded
+                # its own step.end; nothing more is written for this service.
+                if (Test-InterruptRequested) { $aborted = $true; $abortService = $serviceName; $abortStep = $stepName; break }
+            }
+
+            if ($aborted) {
+                Write-RunLine -RunId $runId -Service $serviceName -Event 'end' -Status 'WARN' -Seconds $svcClock.Elapsed.TotalSeconds `
+                    -Detail ("! interrupted ({0}); left mid-backup, no recovery run - check this service" -f $script:Interrupt.Signal)
+                break
             }
 
             if ($failed) {
@@ -1301,6 +1385,20 @@ function Invoke-BackupRun {
             }
         }
 
+        if ($aborted) {
+            # record the abort and stop here: no run.end (the run did not complete), no
+            # trash reap, no recovery. The run shows 'interrupted'; the next run's report
+            # names it. Lock is released by the finally below.
+            $intProps = @{ runId = $runId; reason = $(if ($script:Interrupt.Signal) { $script:Interrupt.Signal } else { 'signal' }) }
+            if ($abortService) { $intProps.svc = $abortService }
+            if ($abortStep) { $intProps.step = $abortStep }
+            Add-BackupEvent -EventsPath $Paths.EventsPath -Type 'run.interrupted' -Props $intProps
+            $where = if ($abortService) { "; $abortService left mid-backup (bseq step start $abortService)" } else { '' }
+            Write-RunLine -RunId $runId -Event 'end' -Status 'WARN' -Seconds $runClock.Elapsed.TotalSeconds `
+                -Detail ("interrupted ({0}) after {1} ok, {2} failed - no services restarted{3}" -f $intProps.reason, $okCount, $failCount, $where)
+            return $runId
+        }
+
         if ($runEndTrash.Count) {
             Add-TrashSum -Total $trashSum -Sum (Clear-Trash -TrashRoot $stg.Trash -EventsPath $Paths.EventsPath -RunId $runId -Names @($runEndTrash))
         }
@@ -1312,6 +1410,7 @@ function Invoke-BackupRun {
         return $runId
     }
     finally {
+        foreach ($r in $signalRegs) { try { $r.Dispose() } catch { } }
         foreach ($k in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $savedEnv[$k]) }
         Exit-SequencerLock -LockPath $Paths.LockPath
     }
@@ -1374,7 +1473,8 @@ function Format-RunReport {
         $lines += 'Interrupted since the last report:'
         foreach ($r in $interrupted) {
             $short = $r.RunId.Substring([math]::Max(0, $r.RunId.Length - 4))
-            $lines += ("  {0}  {1}  (bseq show {2})" -f $r.RunId, (Format-EventTime $r.Start), $short)
+            $svc = if ((Test-HasProp $r 'InterruptedService') -and $r.InterruptedService) { "  ($($r.InterruptedService) may be stopped)" } else { '' }
+            $lines += ("  {0}  {1}  (bseq show {2}){3}" -f $r.RunId, (Format-EventTime $r.Start), $short, $svc)
         }
     }
     return ($lines -join "`n")
@@ -1586,21 +1686,29 @@ function Get-RunStates {
     foreach ($e in @($Events | Where-Object { $_.type -eq 'run.end' })) { $ends[[string]$e.runId] = $e }
     $acked = @{}
     foreach ($e in @($Events | Where-Object { $_.type -eq 'run.acknowledged' })) { $acked[[string]$e.runId] = $true }
+    # a signal-aborted run records run.interrupted (service/step left mid-backup);
+    # a hard kill / power loss records nothing and is caught by the no-end+no-lock test
+    $interrupts = @{}
+    foreach ($e in @($Events | Where-Object { $_.type -eq 'run.interrupted' })) { $interrupts[[string]$e.runId] = $e }
     $holder = Get-LockHolder -LockPath $LockPath
     $out = @()
     for ($i = 0; $i -lt $starts.Count; $i++) {
         $s = $starts[$i]
         $id = [string]$s.runId
         $end = if ($ends.ContainsKey($id)) { $ends[$id] } else { $null }
-        $state = if ($end) { 'finished' } elseif ($i -eq $starts.Count - 1 -and $holder) { 'running' } else { 'interrupted' }
+        $int = if ($interrupts.ContainsKey($id)) { $interrupts[$id] } else { $null }
+        $state = if ($end) { 'finished' } elseif ($int) { 'interrupted' } elseif ($i -eq $starts.Count - 1 -and $holder) { 'running' } else { 'interrupted' }
         $out += [pscustomobject]@{
-            RunId        = $id
-            Start        = $s.ts
-            End          = if ($end) { $end.ts } else { $null }
-            State        = $state
-            Pid          = if ($state -eq 'running') { $holder } else { $null }
-            Summary      = if ($end -and (Test-HasProp $end 'summary')) { $end.summary } else { $null }
-            Acknowledged = $acked.ContainsKey($id)
+            RunId              = $id
+            Start              = $s.ts
+            End                = if ($end) { $end.ts } else { $null }
+            State              = $state
+            Pid                = if ($state -eq 'running') { $holder } else { $null }
+            Summary            = if ($end -and (Test-HasProp $end 'summary')) { $end.summary } else { $null }
+            Acknowledged       = $acked.ContainsKey($id)
+            InterruptedService = if ($int -and (Test-HasProp $int 'svc')) { [string]$int.svc } else { $null }
+            InterruptedStep    = if ($int -and (Test-HasProp $int 'step')) { [string]$int.step } else { $null }
+            InterruptReason    = if ($int -and (Test-HasProp $int 'reason')) { [string]$int.reason } else { $null }
         }
     }
     return $out
@@ -1765,7 +1873,12 @@ function Format-RunDetail {
         }
         'interrupted' {
             $ack = if ((Test-HasProp $run 'Acknowledged') -and $run.Acknowledged) { ' (acknowledged)' } else { '' }
-            $lines += ("{0}INTERRUPTED  run {1}  started {2}; no end recorded and no process holds the lock{3}" -f $Prefix, $run.RunId, (Format-EventTime $run.Start), $ack)
+            $where = if ((Test-HasProp $run 'InterruptedService') -and $run.InterruptedService) {
+                $st = if ((Test-HasProp $run 'InterruptedStep') -and $run.InterruptedStep) { "/$($run.InterruptedStep)" } else { '' }
+                "; stopped in $($run.InterruptedService)$st - may be down (bseq step start $($run.InterruptedService))"
+            }
+            else { '' }
+            $lines += ("{0}INTERRUPTED  run {1}  started {2}; no end recorded and no process holds the lock{4}{3}" -f $Prefix, $run.RunId, (Format-EventTime $run.Start), $ack, $where)
         }
         default {
             $dur = Format-Duration ((([datetime]$run.End).ToUniversalTime() - ([datetime]$run.Start).ToUniversalTime()).TotalSeconds)
@@ -1876,6 +1989,7 @@ Export-ModuleMember -Function `
     Test-WithinWindow, Get-WindowLengthSeconds, Get-SecondsUntilClose, Get-NextWindowOpen, `
     Get-FreeSpaceBytes, Get-PathSizeBytes, Limit-StepWarnings, Invoke-BackupStep, `
     Get-SpoolPaths, Move-ToTrash, Move-Phase, Get-TrashMoves, Get-TrashItems, Clear-Trash, Reset-RunOutput, `
-    Get-EmptyTrashMode, Add-TrashSum, Get-SpoolConfigProblems, Get-SpoolRoot, Get-SpoolHeadroom, Format-SpaceNeed, `
+    Get-EmptyTrashMode, Add-TrashSum, Get-SpoolConfigProblems, Get-InterruptConfigProblems, Get-SpoolRoot, Get-SpoolHeadroom, Format-SpaceNeed, `
     Get-ScopedEnv, Get-ServiceValidationProblems, `
+    Reset-SequencerInterrupt, Request-SequencerInterrupt, Test-InterruptRequested, `
     Get-CoverageThreshold, Get-BackupPlan, Invoke-BackupRun, Get-InterruptedSinceLastMail, Format-RunReport, Format-RunReportSubject, Send-BackupReport, Send-RunReport

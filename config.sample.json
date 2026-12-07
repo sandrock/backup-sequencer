@@ -1,5 +1,6 @@
 {
   "window": { "open": "23:00", "close": "06:00" },
+  "onInterrupt": "abort",
   "spool": {
     "path": "/var/spool/backup-sequencer",
     "headroomRatio": 1.2,

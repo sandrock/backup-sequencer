@@ -88,7 +88,7 @@ Two files, single-writer each:
   `service.end`, `service.skip`, `service.replaced`, `service.syncfail`,
   `service.archived`, `service.archive-pruned`, `service.archive-prunefail`,
   `trash.move`, `trash.delete`, `trash.hold`, `run.windowclosed`, `run.end`,
-  `notify.send`).
+  `run.interrupted`, `run.acknowledged`, `notify.send`).
   Crash-safe and the single source of truth — e.g. archivers route and prune by
   `service.archived` / `service.archive-pruned` rather than by directory names.
   Anything the run output tells that a reader may need later is in an event:
@@ -162,6 +162,31 @@ Run lifecycle
    - record the produced size, emit `service.end`.
 4. Emit `run.end`; release the lock. The entry point then renders the report and
    sends it if notifications are enabled.
+
+### Interruption (safe abort)
+
+bseq is a backup tool, not a service manager. It stops and starts a service only as
+steps its own recipe declared, to take a consistent backup; it knows nothing of what
+a service is (a container set, a VM, a systemd unit, nothing). So when a run cannot
+finish normally it does not try to reconcile state — that would assume a recipe's
+`start` is both present and safe, which it is not during a shutdown or for a recipe
+that manages no services.
+
+On `SIGTERM` (`systemctl stop`, shutdown), `SIGINT` (Ctrl-C) or `SIGHUP` (a lost
+terminal), a handler asks the run loop to stop. The loop finishes the current step,
+then aborts at the step boundary: it emits `run.interrupted` {svc, step, reason}
+naming the service left mid-backup, writes no `run.end`, runs no recovery step, and
+releases the lock. The service is left as it is; the admin recovers it with
+`bseq step start` (recovery is the admin's, so a reboot or a stop never silently
+restarts production services). A hard kill or power loss records nothing — there the
+interrupt is inferred from a `run.begin` with no `run.end` and no live lock holder,
+and the mid-backup service shows as "died in <step>". Either way the run shows
+`interrupted` in `status`/`history`, and the next run's report lists it until it is
+acknowledged (`bseq ack`) or a later clean backup supersedes it.
+
+This behaviour is fixed as `abort`; the `onInterrupt` config key reserves the name
+for a future opt-in `recover` mode (best-effort restart on a plain stop, never on a
+shutdown), which is not implemented.
 
 
 Planning

@@ -33,6 +33,10 @@ $Recipe.AddStep('envcheck', {
 
 $Recipe.AddStep('start', { param($ctx) })   # recovery no-op
 
+# simulate a signal arriving during this step (the real handler sets the same flag):
+# the run loop then aborts after this step, running no later/recovery steps.
+$Recipe.AddStep('signal', { param($ctx) Request-SequencerInterrupt -Signal 'SIGTERM' })
+
 $Recipe.AddStep('archive', {
     param($ctx)
     # sync-archive step; fails on demand to exercise the syncfail path

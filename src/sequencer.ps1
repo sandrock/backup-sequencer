@@ -128,11 +128,12 @@ $Config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
 $ConfigDir = Split-Path -Parent (Resolve-Path -LiteralPath $ConfigPath).Path
 
 $VarDir = Get-VarDir
-# a bad top-level spool stops every command: guessing the path could fill the wrong disk
-$spoolProblems = @(Get-SpoolConfigProblems -Config $Config)
-if ($spoolProblems.Count) {
+# bad top-level config stops every command: a wrong spool could fill the wrong disk,
+# and an unknown onInterrupt mode would silently behave as the default
+$configProblems = @(Get-SpoolConfigProblems -Config $Config) + @(Get-InterruptConfigProblems -Config $Config)
+if ($configProblems.Count) {
     Write-Host "Config problem in ${ConfigPath}:"
-    foreach ($p in $spoolProblems) { Write-Host "  - $p" }
+    foreach ($p in $configProblems) { Write-Host "  - $p" }
     exit 2
 }
 $SpoolRoot = Get-SpoolRoot -Config $Config -Default (Get-SpoolDefault)
@@ -250,7 +251,8 @@ switch ($Command) {
             if ($runs[$j].State -eq 'interrupted' -and -not $runs[$j].Acknowledged) { $nag += $runs[$j] }
         }
         foreach ($r in @($nag | Select-Object -Last 3)) {
-            Write-Host ("note: run {0} ({1}) was interrupted - bseq show {0} ; bseq ack {0}" -f $r.RunId, (Format-EventTime $r.Start))
+            $svc = if ((Test-HasProp $r 'InterruptedService') -and $r.InterruptedService) { " ($($r.InterruptedService) may be stopped; bseq step start $($r.InterruptedService))" } else { '' }
+            Write-Host ("note: run {0} ({1}) was interrupted{2} - bseq show {0} ; bseq ack {0}" -f $r.RunId, (Format-EventTime $r.Start), $svc)
         }
     }
     'show' {

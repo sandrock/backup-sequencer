@@ -165,18 +165,30 @@ acknowledge it (`bseq ack`, below), so the note clears itself once you have move
 
 ### An interrupted run
 
-A run that started but never recorded its end, while no process holds the lock,
-was interrupted — the machine rebooted, the process was killed, or it crashed:
+A run that started but never recorded its end was interrupted. There are two cases.
+A signal (`systemctl stop`, a shutdown, Ctrl-C, a lost terminal) is caught: the run
+aborts cleanly, recording which service it was mid-backup on, and names it:
 
 ```
-INTERRUPTED  run 20261117-230001-1a2b  started 2026-11-17T23:00:01+00:00; no end recorded and no process holds the lock
+INTERRUPTED  run 20261117-230001-1a2b  started 2026-11-17T23:00:01+00:00; no end recorded and no process holds the lock; stopped in teamcity/dump - may be down (bseq step start teamcity)
   teamcity               ! died in dump
       ! check this service: a backup stopped mid-step may have left it down
   nextcloud              not reached
 ```
 
-Act on the `! died in …` line: if the run stopped between `stop` and `start`, the
-service may still be down. For a docker-compose service:
+A hard kill or power loss records nothing; the run is still inferred as interrupted
+(a begin with no end and no live lock holder) and the mid-backup service shows the
+same `! died in <step>` line, without the run-level "stopped in …" note.
+
+bseq does not restart the service itself — it is a backup tool, not a service
+manager, and restarting is unsafe to assume during a shutdown or for a recipe that
+manages no services. Bring the service back yourself with:
+
+```sh
+bseq step start teamcity        # the sanctioned recovery path (see below)
+```
+
+or, equivalently, with the service's own tooling — for a docker-compose service:
 
 ```sh
 cd <compose dir> && docker compose ps      # down? then:

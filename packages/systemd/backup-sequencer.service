@@ -25,6 +25,12 @@ ExecStart=/usr/bin/pwsh -NoProfile -NonInteractive -SettingsFile /opt/backup-seq
 # A run can last the whole night window, so do not time it out.
 TimeoutStartSec=0
 
+# On stop/shutdown, systemd sends SIGTERM: the run aborts cleanly (records the
+# interruption, releases the lock), it does NOT restart services. Give it a little
+# time to abort and write before SIGKILL. A service that was mid-backup is left
+# stopped and flagged - recover it with `bseq step start <service>`.
+TimeoutStopSec=60
+
 # Config/state/spool use the FHS defaults (/etc, /var/lib, /var/spool/backup-sequencer).
 # Uncomment and edit only if your layout differs:
 #Environment=BACKUP_SEQUENCER_CONFIG_DIR=/etc/backup-sequencer
