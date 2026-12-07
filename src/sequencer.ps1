@@ -273,7 +273,7 @@ switch ($Command) {
             if ($runs[$j].State -eq 'interrupted' -and -not $runs[$j].Acknowledged) { $nag += $runs[$j] }
         }
         foreach ($r in @($nag | Select-Object -Last 3)) {
-            $svc = if ((Test-HasProp $r 'InterruptedService') -and $r.InterruptedService) { " ($($r.InterruptedService) may be stopped; bseq step start $($r.InterruptedService))" } else { '' }
+            $svc = if ((Test-HasProp $r 'InterruptedService') -and $r.InterruptedService) { " ($($r.InterruptedService) may be stopped - check it)" } else { '' }
             Write-Host ("note: run {0} ({1}) was interrupted{2} - bseq show {0} ; bseq ack {0}" -f $r.RunId, (Format-EventTime $r.Start), $svc)
         }
     }

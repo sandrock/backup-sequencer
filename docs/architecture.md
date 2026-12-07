@@ -176,9 +176,10 @@ On `SIGTERM` (`systemctl stop`, shutdown), `SIGINT` (Ctrl-C) or `SIGHUP` (a lost
 terminal), a handler asks the run loop to stop. The loop finishes the current step,
 then aborts at the step boundary: it emits `run.interrupted` {svc, step, reason}
 naming the service left mid-backup, writes no `run.end`, runs no recovery step, and
-releases the lock. The service is left as it is; the admin recovers it with
-`bseq step start` (recovery is the admin's, so a reboot or a stop never silently
-restarts production services). A hard kill or power loss records nothing — there the
+releases the lock. The service is left as it is; the admin brings it back up (recovery
+is the admin's, so a reboot or a stop never silently restarts production services; a
+`bseq step start` helper to do this is planned but not yet implemented). A hard
+kill or power loss records nothing — there the
 interrupt is inferred from a `run.begin` with no `run.end` and no live lock holder,
 and the mid-backup service shows as "died in <step>". Either way the run shows
 `interrupted` in `status`/`history`, and the next run's report lists it until it is

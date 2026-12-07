@@ -943,7 +943,7 @@ function Clear-Trash {
 # run ABORTS at the next step boundary and records a run.interrupted event; it runs
 # NO recovery of its own - that would assume a recipe's 'start' is both present and
 # safe (it isn't, for a shutdown or a non-docker recipe). A service left mid-backup
-# is flagged for the admin, who recovers with `bseq step start`. The `onInterrupt`
+# is flagged for the admin, who brings it back up manually. The `onInterrupt`
 # config key reserves this behaviour ('abort', the only value for now); a future
 # 'recover' mode is a separate feature. See docs/architecture.md.
 $script:Interrupt = @{ Requested = $false; Signal = $null }
@@ -1190,7 +1190,7 @@ function Invoke-BackupRun {
                 if ($r -ne 'ok' -and -not $always) { $failed = $true }
                 # a signal arrived during this step: abort now. We do NOT fall through to
                 # the remaining steps or alwaysRun recovery - bseq leaves the service as it
-                # is and the admin recovers (bseq step start). The step just ran recorded
+                # is and the admin brings it back up manually. The step just ran recorded
                 # its own step.end; nothing more is written for this service.
                 if (Test-InterruptRequested) { $aborted = $true; $abortService = $serviceName; $abortStep = $stepName; break }
             }
@@ -1393,7 +1393,7 @@ function Invoke-BackupRun {
             if ($abortService) { $intProps.svc = $abortService }
             if ($abortStep) { $intProps.step = $abortStep }
             Add-BackupEvent -EventsPath $Paths.EventsPath -Type 'run.interrupted' -Props $intProps
-            $where = if ($abortService) { "; $abortService left mid-backup (bseq step start $abortService)" } else { '' }
+            $where = if ($abortService) { "; $abortService left mid-backup - check it (it may be stopped)" } else { '' }
             Write-RunLine -RunId $runId -Event 'end' -Status 'WARN' -Seconds $runClock.Elapsed.TotalSeconds `
                 -Detail ("interrupted ({0}) after {1} ok, {2} failed - no services restarted{3}" -f $intProps.reason, $okCount, $failCount, $where)
             return $runId
@@ -1875,7 +1875,7 @@ function Format-RunDetail {
             $ack = if ((Test-HasProp $run 'Acknowledged') -and $run.Acknowledged) { ' (acknowledged)' } else { '' }
             $where = if ((Test-HasProp $run 'InterruptedService') -and $run.InterruptedService) {
                 $st = if ((Test-HasProp $run 'InterruptedStep') -and $run.InterruptedStep) { "/$($run.InterruptedStep)" } else { '' }
-                "; stopped in $($run.InterruptedService)$st - may be down (bseq step start $($run.InterruptedService))"
+                "; stopped in $($run.InterruptedService)$st - may be down, check it"
             }
             else { '' }
             $lines += ("{0}INTERRUPTED  run {1}  started {2}; no end recorded and no process holds the lock{4}{3}" -f $Prefix, $run.RunId, (Format-EventTime $run.Start), $ack, $where)

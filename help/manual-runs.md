@@ -22,7 +22,8 @@ backup. Anything that kills or freezes the run in between leaves a service down:
 bseq catches the signals it can (SIGINT/SIGHUP/SIGTERM) and aborts safely rather
 than dying mid-step: it never leaves the lock stale, and it never restarts services
 on its own (it is a backup tool, not a service manager). But a service that was
-mid-backup is still left stopped - you bring it back with `bseq step start <service>`.
+mid-backup is still left stopped - you bring it back up yourself (for a
+docker-compose service, `docker compose up -d`).
 Ctrl-Z is not caught (suspending is the shell's job). So: always run inside *tmux*
 or *screen*. They keep the run going on the server whatever happens to your
 connection; you come back to it later.

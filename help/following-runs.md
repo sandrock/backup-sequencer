@@ -170,7 +170,7 @@ A signal (`systemctl stop`, a shutdown, Ctrl-C, a lost terminal) is caught: the 
 aborts cleanly, recording which service it was mid-backup on, and names it:
 
 ```
-INTERRUPTED  run 20261117-230001-1a2b  started 2026-11-17T23:00:01+00:00; no end recorded and no process holds the lock; stopped in teamcity/dump - may be down (bseq step start teamcity)
+INTERRUPTED  run 20261117-230001-1a2b  started 2026-11-17T23:00:01+00:00; no end recorded and no process holds the lock; stopped in teamcity/dump - may be down, check it
   teamcity               ! died in dump
       ! check this service: a backup stopped mid-step may have left it down
   nextcloud              not reached
@@ -182,13 +182,8 @@ same `! died in <step>` line, without the run-level "stopped in …" note.
 
 bseq does not restart the service itself — it is a backup tool, not a service
 manager, and restarting is unsafe to assume during a shutdown or for a recipe that
-manages no services. Bring the service back yourself with:
-
-```sh
-bseq step start teamcity        # the sanctioned recovery path (see below)
-```
-
-or, equivalently, with the service's own tooling — for a docker-compose service:
+manages no services. Bring the service back up yourself, with its own tooling — for
+a docker-compose service:
 
 ```sh
 cd <compose dir> && docker compose ps      # down? then:

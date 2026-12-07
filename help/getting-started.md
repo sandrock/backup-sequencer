@@ -115,8 +115,8 @@ earlier step in the same service failed — use it for recovery/cleanup).
 
 Top-level `onInterrupt` controls what a run does when interrupted by a signal
 (`systemctl stop`, Ctrl-C, a lost terminal). Only `abort` is accepted (the default):
-the run records the interruption and stops, never restarting services — you recover a
-service left mid-backup with `bseq step start <service>`. See the Run section.
+the run records the interruption and stops, never restarting services — you bring a
+service left mid-backup back up yourself, with its own tooling. See the Run section.
 
 
 Run
@@ -147,8 +147,8 @@ A run interrupted by Ctrl-C, a lost connection, `systemctl stop` or a shutdown a
 cleanly: it records the interruption, stops touching things, and leaves the service it
 was mid-backup on as it is (bseq never restarts services on an interrupt - it is a
 backup tool, not a service manager). That service may be left stopped; bring it back
-with `bseq step start <service>`, and watch `status`/the report mail, which flag the
-interrupted run until you `bseq ack` it. To avoid the interruption in the first place,
+up yourself (for a docker-compose service, `docker compose up -d`), and watch
+`status`/the report mail, which flag the interrupted run until you `bseq ack` it. To avoid the interruption in the first place,
 run inside tmux or screen ([Running by hand](manual-runs.md)), or start it through
 systemd ([Running under systemd](systemd.md)).
 
