@@ -160,7 +160,8 @@ RUNNING  run 20261117-152140-332d  since 2026-11-17T15:21:40+00:00 (14m05s)  pid
 not reached yet show as `pending`.
 
 When nothing runs, it shows the last run, prefixed `idle  last run …`, and mentions
-any earlier run that was interrupted.
+any earlier run that was interrupted — until a later run finishes or you
+acknowledge it (`bseq ack`, below), so the note clears itself once you have moved on.
 
 ### An interrupted run
 

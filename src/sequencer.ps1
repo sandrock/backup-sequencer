@@ -217,9 +217,16 @@ switch ($Command) {
         $current = $runs[-1]
         $prefix = if ($current.State -eq 'finished') { 'idle  last ' } else { '' }
         Format-RunDetail -Detail (Get-RunDetail -Events $events -Run $current) -Prefix $prefix | ForEach-Object { Write-Host $_ }
-        # an older dead run is worth a mention even when the newest one is fine
-        foreach ($r in @($runs | Select-Object -SkipLast 1 | Where-Object { $_.State -eq 'interrupted' } | Select-Object -Last 3)) {
-            Write-Host ("note: run {0} ({1}) was interrupted - bseq show {0}" -f $r.RunId, (Format-EventTime $r.Start))
+        # mention an older interrupted run, but only until a later run finishes (you've
+        # moved on) or it is acknowledged (bseq ack); the current run above is skipped
+        $lastFinished = -1
+        for ($j = 0; $j -lt $runs.Count; $j++) { if ($runs[$j].State -eq 'finished') { $lastFinished = $j } }
+        $nag = @()
+        for ($j = $lastFinished + 1; $j -lt $runs.Count - 1; $j++) {
+            if ($runs[$j].State -eq 'interrupted' -and -not $runs[$j].Acknowledged) { $nag += $runs[$j] }
+        }
+        foreach ($r in @($nag | Select-Object -Last 3)) {
+            Write-Host ("note: run {0} ({1}) was interrupted - bseq show {0} ; bseq ack {0}" -f $r.RunId, (Format-EventTime $r.Start))
         }
     }
     'show' {

@@ -280,6 +280,22 @@ Describe 'CLI ack' {
         $r.Exit | Should -Be 2
         $r.Out | Should -Match 'ack takes one run'
     }
+
+    It 'status nags about the older interrupted run until it is acknowledged' {
+        # bbbb is newest (the main status line); aaaa is the older one that gets nagged
+        $before = Invoke-Cli $ackEnv @('status')
+        $before.Out | Should -Match 'run 20261201-190000-aaaa.*was interrupted'
+        Invoke-Cli $ackEnv @('ack', 'aaaa') | Out-Null
+        $after = Invoke-Cli $ackEnv @('status')
+        $after.Out | Should -Not -Match 'was interrupted'
+    }
+
+    It 'status stops nagging once a later run finishes' {
+        & $w 300 'run.begin' @{ runId = '20261201-191000-dddd' }
+        & $w 305 'run.end' @{ runId = '20261201-191000-dddd'; summary = @{ ok = 1; failed = 0; planned = 1 } }
+        $r = Invoke-Cli $ackEnv @('status')
+        $r.Out | Should -Not -Match 'was interrupted'   # dddd finished after aaaa/bbbb
+    }
 }
 
 Describe 'CLI trash' {
