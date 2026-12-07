@@ -139,6 +139,10 @@ Describe 'window math' {
         (Get-SecondsUntilClose -Close '06:00' -Now ([datetime]'2026-11-06T02:00:00')) | Should -Be 14400
         (Get-SecondsUntilClose -Close '06:00' -Now ([datetime]'2026-11-06T23:30:00')) | Should -Be 23400
     }
+    It 'finds the next window open: today if still ahead, else tomorrow' {
+        (Get-NextWindowOpen -Open '19:00' -Now ([datetime]'2026-12-07T15:00:00')) | Should -Be ([datetime]'2026-12-07T19:00:00')
+        (Get-NextWindowOpen -Open '19:00' -Now ([datetime]'2026-12-07T20:00:00')) | Should -Be ([datetime]'2026-12-08T19:00:00')
+    }
 }
 
 Describe 'coverage (from the event log, one interval per service)' {

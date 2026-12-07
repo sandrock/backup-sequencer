@@ -118,7 +118,9 @@ Run
 ----------------------------------------------------------------
 
 ```sh
-bseq plan                      # show the plan, no side effects
+bseq plan                      # show the plan (inside the window: now; outside: next window open)
+bseq plan -Now                 # force the current instant
+bseq plan 2026-12-07T19:00     # evaluate a given time (local, or add Z for UTC)
 bseq validate                  # check config + prerequisites, run nothing (exit 1 if invalid)
 bseq run                       # execute (respects the window + fluid scheduling)
 bseq run -ForceWindow          # run even outside the window
@@ -130,7 +132,9 @@ bseq history                   # recent runs with their ids, newest first
 
 The plan is ordered by a score (most overdue first); within a window the run packs
 what fits and defers the rest to a later run — see
-[the scheduling model](../docs/scheduling.md).
+[the scheduling model](../docs/scheduling.md). `plan` run outside the window
+evaluates the next window open by default, so during the day it shows what tonight's
+run will do rather than the empty "nothing is due right now".
 
 Without installing (from a checkout), use `pwsh src/sequencer.ps1 <command>` instead.
 

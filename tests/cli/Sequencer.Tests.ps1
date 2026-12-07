@@ -236,6 +236,38 @@ Describe 'CLI after runs' {
     }
 }
 
+Describe 'CLI plan time selection' {
+    BeforeAll {
+        # window closed nearly all day (00:00-00:01): plan is almost always "outside"
+        $script:pe = New-CliEnv -Name 'plan' -Services @{ app = $mockSvc }
+    }
+
+    It 'evaluates the next window open when outside the window' {
+        $r = Invoke-Cli $pe @('plan')
+        $r.Exit | Should -Be 0
+        $r.Out | Should -Match 'next window open'
+    }
+
+    It '-Now forces the current instant (no next-window label)' {
+        $r = Invoke-Cli $pe @('plan', '-Now')
+        $r.Exit | Should -Be 0
+        $r.Out | Should -Match 'within window now:'
+        $r.Out | Should -Not -Match 'next window open'
+    }
+
+    It 'evaluates a given ISO instant' {
+        $r = Invoke-Cli $pe @('plan', '2026-12-07T19:00')
+        $r.Exit | Should -Be 0
+        $r.Out | Should -Match 'at 2026-12-07T19:00'
+    }
+
+    It 'rejects an unparseable time with exit 2' {
+        $r = Invoke-Cli $pe @('plan', 'notatime')
+        $r.Exit | Should -Be 2
+        $r.Out | Should -Match "cannot parse time 'notatime'"
+    }
+}
+
 Describe 'CLI ack' {
     BeforeEach {
         # a fresh env with two interrupted runs seeded directly in the event log

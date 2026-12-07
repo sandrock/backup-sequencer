@@ -43,6 +43,7 @@ param(
     [switch]$ForceAllJobs,
     [int]$Limit = 20,
     [switch]$Delete,
+    [switch]$Now,
     [switch]$Help
 )
 
@@ -85,10 +86,12 @@ function Show-Usage {
 backup sequencer
 
 Usage:
-  pwsh sequencer.ps1 <command> [<run>...] [-ConfigPath <path>] [-ForceWindow] [-ForceAllJobs] [-Limit <n>] [-Delete]
+  pwsh sequencer.ps1 <command> [<run>...] [-ConfigPath <path>] [-ForceWindow] [-ForceAllJobs] [-Limit <n>] [-Delete] [-Now]
 
 Commands:
-  plan      Show the ordered plan for the current window (no side effects)
+  plan      Show the ordered plan (no side effects). Inside the window it evaluates
+            now; outside it evaluates the next window open (what tonight will do).
+            plan -Now forces now; plan <ISO instant> evaluates that time.
   validate  Check each service's config and prerequisites; run nothing (exit 1 if any invalid)
   run       Execute the plan
   status    The run in progress (step, elapsed), or the last run if idle
@@ -142,19 +145,40 @@ $Paths = @{
 
 # only these commands take positional arguments; anywhere else they're a typo
 # (e.g. a misspelled switch), so refuse rather than silently ignore them
-if ($RunRef -and $Command -notin @('show', 'trash', 'ack')) {
+if ($RunRef -and $Command -notin @('show', 'trash', 'ack', 'plan')) {
     Write-Host "Unexpected argument(s) for '$Command': $($RunRef -join ' ')"
     exit 2
 }
 
 switch ($Command) {
     'plan' {
+        # which instant to evaluate. Default: inside the window -> now (the live
+        # picture); outside -> the next window open (what tonight's run will do).
+        # -Now forces the current instant; a positional ISO instant evaluates that time.
+        $inWindowNow = Test-WithinWindow $Config.window.open $Config.window.close
+        $atLabel = $null
+        if ($RunRef) {
+            $when = $RunRef[0]
+            try { $planAt = [datetime]::Parse($when, [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeLocal) }
+            catch {
+                Write-Host "plan: cannot parse time '$when'. Use an ISO instant, e.g. 2026-12-07T19:00 (local) or 2026-12-07T19:00:00Z."
+                exit 2
+            }
+            $atLabel = 'at ' + (Format-EventTime $planAt)
+        }
+        elseif ($Now -or $inWindowNow) {
+            $planAt = Get-Date
+        }
+        else {
+            $planAt = Get-NextWindowOpen -Open $Config.window.open -Now (Get-Date)
+            $atLabel = 'at ' + (Format-EventTime $planAt) + ' (next window open)'
+        }
         $projection = Get-ServiceProjection -EventsPath $Paths.EventsPath
-        $planNow = Get-Date
-        $plan = Get-BackupPlan -Config $Config -Projection $projection -At $planNow
+        $plan = Get-BackupPlan -Config $Config -Projection $projection -At $planAt
         $coverageMargin = if (Test-HasProp $Config 'coverageMargin') { [double]$Config.coverageMargin } else { 0.02 }
-        Write-Host ("Plan  window={0}-{1}  (within window now: {2})  [* = mandatory, by score; last = last archive, or last backup without archiver]" -f `
-                $Config.window.open, $Config.window.close, (Test-WithinWindow $Config.window.open $Config.window.close))
+        $whenText = if ($atLabel) { $atLabel } else { ("within window now: {0}" -f $inWindowNow) }
+        Write-Host ("Plan  window={0}-{1}  ({2})  [* = mandatory, by score; last = last archive, or last backup without archiver]" -f `
+                $Config.window.open, $Config.window.close, $whenText)
         foreach ($plannedJob in $plan) {
             $flag = if ($plannedJob.Mandatory) { '*' } else { ' ' }
             $lastCovered = Format-DisplayTime $plannedJob.LastCovered

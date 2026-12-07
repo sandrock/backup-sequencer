@@ -296,6 +296,16 @@ function Get-WindowLengthSeconds {
     return $lengthSeconds
 }
 
+function Get-NextWindowOpen {
+    # Next local datetime at which the window opens: today if the open time is still
+    # ahead of Now, else tomorrow. Local-kind, so window/time-of-day checks stay right.
+    param([Parameter(Mandatory)][string]$Open, [datetime]$Now = (Get-Date))
+    $openTime = [datetime]::ParseExact($Open, 'HH:mm', $null).TimeOfDay
+    $todayOpen = $Now.Date.Add($openTime)
+    if ($todayOpen -gt $Now) { return $todayOpen }
+    return $todayOpen.AddDays(1)
+}
+
 function Get-SecondsUntilClose {
     # Seconds from Now until the next occurrence of the close time.
     param([Parameter(Mandatory)][string]$Close, [datetime]$Now = (Get-Date))
@@ -1863,7 +1873,7 @@ Export-ModuleMember -Function `
     Get-RunDetail, Format-DeletionTotals, Format-RunDetail, Format-RunHistoryLine, `
     New-RunId, Get-NowIso, Add-BackupEvent, ConvertFrom-EventLine, Get-BackupEvents, Test-HasProp, `
     Get-ServiceProjection, Get-EstimatedServiceSeconds, Enter-SequencerLock, Exit-SequencerLock, `
-    Test-WithinWindow, Get-WindowLengthSeconds, Get-SecondsUntilClose, `
+    Test-WithinWindow, Get-WindowLengthSeconds, Get-SecondsUntilClose, Get-NextWindowOpen, `
     Get-FreeSpaceBytes, Get-PathSizeBytes, Limit-StepWarnings, Invoke-BackupStep, `
     Get-SpoolPaths, Move-ToTrash, Move-Phase, Get-TrashMoves, Get-TrashItems, Clear-Trash, Reset-RunOutput, `
     Get-EmptyTrashMode, Add-TrashSum, Get-SpoolConfigProblems, Get-SpoolRoot, Get-SpoolHeadroom, Format-SpaceNeed, `
