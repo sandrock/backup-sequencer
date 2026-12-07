@@ -29,7 +29,8 @@ service from the projection (last backup time + estimated duration):
 age       = now - lastCovered          # last service.archived when the service has an
                                         # archiver, else last ok service.end;
                                         # never -> treated as very overdue
-est       = sum of last step durations # never-run -> unknown (0)
+est       = sum of the last FINISHED run's step durations  # a run still in
+                                        # progress does not change it; never finished -> 0
 target    = desired interval           # <service>.targetIntervalHours, else
                                         # <config>.targetIntervalHours, else 24h
 

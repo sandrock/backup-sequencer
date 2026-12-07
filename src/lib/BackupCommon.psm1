@@ -196,17 +196,23 @@ function Get-ServiceProjection {
         if (-not $projection.ContainsKey($svc)) {
             $projection[$svc] = [ordered]@{
                 service = $svc; lastSuccess = $null; lastArchived = $null; lastStatus = $null
-                lastBytes = [long]0; failCount = 0; stepDurations = @{}
+                lastBytes = [long]0; failCount = 0; stepDurations = @{}; pendingSteps = @{}
             }
         }
         switch ($e.type) {
+            # estimate is built from the last FINISHED service run only: accumulate step
+            # durations per service.begin..service.end, then commit them at service.end.
+            # A run still in progress leaves the last finished run's durations in place,
+            # so `plan` mid-run no longer shows a first-run service as est=2m.
+            'service.begin' { $projection[$svc].pendingSteps = @{} }
             'step.end' {
                 if ((Test-HasProp $e 'durationSec') -and (Test-HasProp $e 'step')) {
-                    $projection[$svc].stepDurations[$e.step] = [double]$e.durationSec
+                    $projection[$svc].pendingSteps[$e.step] = [double]$e.durationSec
                 }
             }
             'service.archived' { $projection[$svc].lastArchived = $e.ts }
             'service.end' {
+                $projection[$svc].stepDurations = $projection[$svc].pendingSteps
                 $projection[$svc].lastStatus = $e.status
                 if ($e.status -eq 'ok') {
                     $projection[$svc].lastSuccess = $e.ts

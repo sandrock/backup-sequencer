@@ -63,8 +63,12 @@ Describe 'planning' {
 
     It 'breaks never-run ties by size (biggest estimate first)' {
         $ev = Join-Path $Work "plan-size-$([guid]::NewGuid().ToString('n').Substring(0,6)).jsonl"
+        # a finished-but-failed run measures step timings and stays never-*succeeded*,
+        # so the estimate (committed at service.end) differs while both float to the top
         Add-Content -LiteralPath $ev -Value (@{ ts = '2026-11-06T00:00:00+00:00'; type = 'step.end'; svc = 'big'; step = 'dump'; status = 'ok'; durationSec = 1000 } | ConvertTo-Json -Compress)
+        Add-Content -LiteralPath $ev -Value (@{ ts = '2026-11-06T00:00:01+00:00'; type = 'service.end'; svc = 'big'; status = 'fail' } | ConvertTo-Json -Compress)
         Add-Content -LiteralPath $ev -Value (@{ ts = '2026-11-06T00:00:00+00:00'; type = 'step.end'; svc = 'small'; step = 'dump'; status = 'ok'; durationSec = 10 } | ConvertTo-Json -Compress)
+        Add-Content -LiteralPath $ev -Value (@{ ts = '2026-11-06T00:00:01+00:00'; type = 'service.end'; svc = 'small'; status = 'fail' } | ConvertTo-Json -Compress)
         $proj = Get-ServiceProjection -EventsPath $ev   # both never *succeeded* -> never-run tie, est differs
         $cfg = @'
 { "window": { "open": "23:00", "close": "06:00" },
@@ -72,6 +76,43 @@ Describe 'planning' {
 '@ | ConvertFrom-Json
         $plan = Get-BackupPlan -Config $cfg -Projection $proj
         @($plan.Service)[0] | Should -Be 'big'
+    }
+
+    It 'estimates from the last finished run, not one still in progress' {
+        $ev = Join-Path $Work "plan-est-$([guid]::NewGuid().ToString('n').Substring(0,6)).jsonl"
+        $add = { param([string]$type, [hashtable]$p)
+            $o = @{ ts = '2026-11-06T00:00:00+00:00'; type = $type; svc = 'svc' }
+            foreach ($k in $p.Keys) { $o[$k] = $p[$k] }
+            Add-Content -LiteralPath $ev -Value ($o | ConvertTo-Json -Compress) }
+        # a finished run: stop 10 + dump 100 + start 5 = 115
+        & $add 'service.begin' @{}
+        & $add 'step.end' @{ step = 'stop'; status = 'ok'; durationSec = 10 }
+        & $add 'step.end' @{ step = 'dump'; status = 'ok'; durationSec = 100 }
+        & $add 'step.end' @{ step = 'start'; status = 'ok'; durationSec = 5 }
+        & $add 'service.end' @{ status = 'ok'; bytes = 10 }
+        (Get-EstimatedServiceSeconds -Projection (Get-ServiceProjection -EventsPath $ev) -Service 'svc') | Should -Be 115
+        # a new run starts and has only done 'stop' so far: the estimate must not drop
+        & $add 'service.begin' @{}
+        & $add 'step.end' @{ step = 'stop'; status = 'ok'; durationSec = 9 }
+        (Get-EstimatedServiceSeconds -Projection (Get-ServiceProjection -EventsPath $ev) -Service 'svc') | Should -Be 115
+        # the new run finishes (stop 9 + dump 120 + start 6 = 135): now the estimate follows it
+        & $add 'step.end' @{ step = 'dump'; status = 'ok'; durationSec = 120 }
+        & $add 'step.end' @{ step = 'start'; status = 'ok'; durationSec = 6 }
+        & $add 'service.end' @{ status = 'ok'; bytes = 10 }
+        (Get-EstimatedServiceSeconds -Projection (Get-ServiceProjection -EventsPath $ev) -Service 'svc') | Should -Be 135
+    }
+
+    It 'a retried step uses its last duration, not the sum of attempts' {
+        $ev = Join-Path $Work "plan-retry-$([guid]::NewGuid().ToString('n').Substring(0,6)).jsonl"
+        $add = { param([string]$type, [hashtable]$p)
+            $o = @{ ts = '2026-11-06T00:00:00+00:00'; type = $type; svc = 'svc' }
+            foreach ($k in $p.Keys) { $o[$k] = $p[$k] }
+            Add-Content -LiteralPath $ev -Value ($o | ConvertTo-Json -Compress) }
+        & $add 'service.begin' @{}
+        & $add 'step.end' @{ step = 'dump'; status = 'fail'; durationSec = 30 }   # first attempt
+        & $add 'step.end' @{ step = 'dump'; status = 'ok'; durationSec = 40 }      # retry
+        & $add 'service.end' @{ status = 'ok'; bytes = 10 }
+        (Get-EstimatedServiceSeconds -Projection (Get-ServiceProjection -EventsPath $ev) -Service 'svc') | Should -Be 40
     }
 
     It 'forces mandatory to the front even against a higher score' {

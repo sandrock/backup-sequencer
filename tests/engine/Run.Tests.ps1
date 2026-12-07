@@ -223,9 +223,12 @@ Describe 'spool lifecycle (wip -> stage -> ready)' {
         $now = Get-Date
         $open = $now.AddHours(-2).ToString('HH:mm')
         $close = $now.AddHours(2).ToString('HH:mm')
-        # both never-succeeded, both with a huge estimate (>> the ~2h left) -> neither "fits"
+        # both never-succeeded, both with a huge estimate (>> the ~2h left) -> neither "fits".
+        # a failed service.end commits the step timing to the estimate (last finished run)
+        # while leaving the service never-*succeeded*.
         foreach ($s in 'first', 'second') {
             Add-Content -LiteralPath $ev -Value (@{ ts = '2026-11-06T00:00:00+00:00'; type = 'step.end'; svc = $s; step = 'dump'; status = 'ok'; durationSec = 100000 } | ConvertTo-Json -Compress)
+            Add-Content -LiteralPath $ev -Value (@{ ts = '2026-11-06T00:00:01+00:00'; type = 'service.end'; svc = $s; status = 'fail' } | ConvertTo-Json -Compress)
         }
         $cfg = (@'
 { "window": { "open": "__OPEN__", "close": "__CLOSE__" },

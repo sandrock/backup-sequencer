@@ -134,7 +134,9 @@ Two files, single-writer each:
   `show`, `history`, `status`, `plan`) convert to the viewer's zone (`TZ` or the system's).
 
 "Current state" is a projection folded from the event log
-(`Get-ServiceProjection`): per service, last success, typical step durations,
+(`Get-ServiceProjection`): per service, last success, the last finished run's step
+durations (a run still in progress does not change them, so an estimate never
+collapses to a partial run),
 last size in bytes, consecutive failures. Planning, the pre-flight space check,
 and reports all read this projection — nothing else is persisted.
 
