@@ -63,6 +63,45 @@ Describe 'Send-BackupReport' -Skip:($IsWindows) {
     }
 }
 
+Describe 'interrupted runs in the report mail' {
+    BeforeEach {
+        $script:ev = Join-Path $Work ("im-" + [guid]::NewGuid().ToString('n').Substring(0, 8) + '.jsonl')
+        $t = [datetime]::new(2026, 12, 1, 10, 0, 0, [System.DateTimeKind]::Utc)
+        $script:w = { param([int]$sec, [string]$type, [hashtable]$p)
+            $o = [ordered]@{ ts = $t.AddSeconds($sec).ToString('yyyy-MM-ddTHH:mm:ssZ'); type = $type }
+            foreach ($k in $p.Keys) { $o[$k] = $p[$k] }
+            Add-Content -LiteralPath $ev -Value ($o | ConvertTo-Json -Compress) }
+        # OLD interrupted (before the last mail), run A finished + mailed, B interrupted
+        # (after the mail), then the current run CUR which is being reported now
+        & $w 0   'run.begin' @{ runId = 'old0' }
+        & $w 100 'run.begin' @{ runId = 'aaaa' }
+        & $w 105 'run.end'   @{ runId = 'aaaa'; summary = @{ ok = 1; failed = 0; planned = 1 } }
+        & $w 106 'notify.send' @{ runId = 'aaaa'; status = 'ok'; to = 1 }
+        & $w 200 'run.begin' @{ runId = 'bbbb' }
+        & $w 300 'run.begin' @{ runId = 'curr' }
+        & $w 305 'run.end'   @{ runId = 'curr'; summary = @{ ok = 1; failed = 0; planned = 1 } }
+    }
+
+    It 'lists only interrupted runs started since the last report' {
+        $body = Format-RunReport -EventsPath $ev -RunId 'curr'
+        $body | Should -Match 'Interrupted since the last report:'
+        $body | Should -Match '(?m)^  bbbb\s'
+        $body | Should -Not -Match '(?m)^  old0\s'   # before the last mail
+    }
+
+    It 'excludes an acknowledged interrupted run' {
+        & $w 306 'run.acknowledged' @{ runId = 'bbbb' }
+        $body = Format-RunReport -EventsPath $ev -RunId 'curr'
+        $body | Should -Not -Match 'Interrupted since the last report'
+    }
+
+    It 'adds no block when nothing was interrupted since the last mail' {
+        & $w 307 'run.acknowledged' @{ runId = 'bbbb' }
+        & $w 308 'run.acknowledged' @{ runId = 'old0' }
+        (Format-RunReport -EventsPath $ev -RunId 'curr') | Should -Not -Match 'Interrupted since'
+    }
+}
+
 Describe 'report mail after a run' -Skip:($IsWindows) {
     BeforeEach {
         $t = New-SpoolTestEnv -Prefix 'nr'

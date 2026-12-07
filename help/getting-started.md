@@ -169,6 +169,16 @@ skip reasons and warnings, then the deletions). The subject carries the outcome,
 dead-man's-switch: no email means the run did not happen. The report holds no
 secrets, but it names your services and paths: mind where the mail goes.
 
+A run that crashed before finishing sends nothing of its own, so each report ends
+with any runs interrupted since the last one went out:
+
+```
+Interrupted since the last report:
+  20261203-190045-1cea  2026-12-03T19:00:45+00:00  (bseq show 1cea)
+```
+
+Acknowledging them (`bseq ack`) drops them from the list.
+
 To check the settings without waiting for a run:
 
 ```sh

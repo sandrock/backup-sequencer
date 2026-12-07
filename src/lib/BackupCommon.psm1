@@ -1323,17 +1323,45 @@ function Send-RunReport {
     else { Write-RunLine -RunId $RunId -Step '[notify]' -Event 'done' -Status 'FAIL' -Detail "! $($r.Error)" }
 }
 
+function Get-InterruptedSinceLastMail {
+    # Unacknowledged interrupted runs to flag in the next report mail: those started
+    # after the last notify.send (the previous report that went out), so a run that
+    # died and sent nothing is noticed on the next good run. No mail ever sent: the
+    # last 10 unacknowledged interrupted runs. Runs must carry Acknowledged.
+    param([object[]]$Events = @(), [object[]]$Runs = @())
+    $lastMail = @($Events | Where-Object { $_.type -eq 'notify.send' } | Select-Object -Last 1)
+    $since = if ($lastMail.Count) { ([datetime]$lastMail[0].ts).ToUniversalTime() } else { $null }
+    $out = @($Runs | Where-Object {
+            $_.State -eq 'interrupted' -and -not $_.Acknowledged -and
+            ($null -eq $since -or ([datetime]$_.Start).ToUniversalTime() -gt $since)
+        })
+    if ($null -eq $since) { $out = @($out | Select-Object -Last 10) }
+    return $out
+}
+
 function Format-RunReport {
     # The report mail body of one run: the same lines as `bseq show <run>`, so the
-    # mail, show and status never drift apart.
+    # mail, show and status never drift apart. A trailer names the runs interrupted
+    # since the last report, so a crash that mailed nothing is seen on the next run.
     param(
         [Parameter(Mandatory)][string]$EventsPath,
         [Parameter(Mandatory)][string]$RunId
     )
     $events = @(Get-BackupEvents -EventsPath $EventsPath)
-    $run = @(Get-RunStates -Events $events | Where-Object { $_.RunId -eq $RunId }) | Select-Object -First 1
+    $runs = @(Get-RunStates -Events $events)
+    $run = @($runs | Where-Object { $_.RunId -eq $RunId }) | Select-Object -First 1
     if (-not $run) { throw "no run $RunId in the event log" }
-    return ((Format-RunDetail -Detail (Get-RunDetail -Events $events -Run $run)) -join "`n")
+    $lines = @(Format-RunDetail -Detail (Get-RunDetail -Events $events -Run $run))
+    $interrupted = @(Get-InterruptedSinceLastMail -Events $events -Runs $runs)
+    if ($interrupted.Count) {
+        $lines += ''
+        $lines += 'Interrupted since the last report:'
+        foreach ($r in $interrupted) {
+            $short = $r.RunId.Substring([math]::Max(0, $r.RunId.Length - 4))
+            $lines += ("  {0}  {1}  (bseq show {2})" -f $r.RunId, (Format-EventTime $r.Start), $short)
+        }
+    }
+    return ($lines -join "`n")
 }
 
 function Format-RunReportSubject {
@@ -1834,4 +1862,4 @@ Export-ModuleMember -Function `
     Get-SpoolPaths, Move-ToTrash, Move-Phase, Get-TrashMoves, Get-TrashItems, Clear-Trash, Reset-RunOutput, `
     Get-EmptyTrashMode, Add-TrashSum, Get-SpoolConfigProblems, Get-SpoolRoot, Get-SpoolHeadroom, Format-SpaceNeed, `
     Get-ScopedEnv, Get-ServiceValidationProblems, `
-    Get-CoverageThreshold, Get-BackupPlan, Invoke-BackupRun, Format-RunReport, Format-RunReportSubject, Send-BackupReport, Send-RunReport
+    Get-CoverageThreshold, Get-BackupPlan, Invoke-BackupRun, Get-InterruptedSinceLastMail, Format-RunReport, Format-RunReportSubject, Send-BackupReport, Send-RunReport
