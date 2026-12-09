@@ -108,7 +108,7 @@ Describe 'run narration' {
         $run = (Get-RunStates -Events $events)[-1]
         $show = (Format-RunDetail -Detail (Get-RunDetail -Events $events -Run $run)) -join "`n"
         Format-RunReport -EventsPath $paths.EventsPath -RunId $run.RunId | Should -Be $show
-        Format-RunReportSubject -EventsPath $paths.EventsPath -RunId $run.RunId | Should -Be "backup OK ok=1 failed=0 $($run.RunId)"
+        Format-RunReportSubject -EventsPath $paths.EventsPath -RunId $run.RunId | Should -Be "backup OK ok=1; $($run.RunId)"
 
         $bad = @'
 { "window": { "open": "00:00", "close": "00:01" },
@@ -117,7 +117,7 @@ Describe 'run narration' {
 '@ | ConvertFrom-Json
         $null = Get-RunLines $bad $paths -Journal
         $run = (Get-RunStates -Events @(Get-BackupEvents -EventsPath $paths.EventsPath))[-1]
-        Format-RunReportSubject -EventsPath $paths.EventsPath -RunId $run.RunId | Should -Be "backup FAIL ok=0 failed=1 $($run.RunId)"
+        Format-RunReportSubject -EventsPath $paths.EventsPath -RunId $run.RunId | Should -Be "backup FAIL ok=0 failed=1; $($run.RunId)"
         Format-RunReportSubject -EventsPath $paths.EventsPath -RunId 'no-such-run' | Should -Be 'backup report no-such-run'
     }
 

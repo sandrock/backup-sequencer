@@ -1482,7 +1482,8 @@ function Format-RunReport {
 
 function Format-RunReportSubject {
     # Mail subject with the outcome, readable from the inbox list:
-    # "backup OK ok=5 failed=0 <runId>", FAIL when a service failed.
+    # "backup OK ok=5; <runId>", or "backup FAIL ok=4 failed=1; <runId>" when a
+    # service failed. 'failed=' is shown only on a failure; a ';' ends the counts.
     param(
         [Parameter(Mandatory)][string]$EventsPath,
         [Parameter(Mandatory)][string]$RunId
@@ -1491,8 +1492,10 @@ function Format-RunReportSubject {
         Where-Object { $_.type -eq 'run.end' -and (Test-HasProp $_ 'runId') -and $_.runId -eq $RunId } | Select-Object -First 1
     if (-not $end -or -not (Test-HasProp $end 'summary')) { return "backup report $RunId" }
     $sum = $end.summary
-    $word = if ([int]$sum.failed -gt 0) { 'FAIL' } else { 'OK' }
-    return ("backup {0} ok={1} failed={2} {3}" -f $word, $sum.ok, $sum.failed, $RunId)
+    $failed = [int]$sum.failed
+    $word = if ($failed -gt 0) { 'FAIL' } else { 'OK' }
+    $counts = if ($failed -gt 0) { "ok={0} failed={1}" -f $sum.ok, $failed } else { "ok={0}" -f $sum.ok }
+    return ("backup {0} {1}; {2}" -f $word, $counts, $RunId)
 }
 
 function Send-BackupReport {

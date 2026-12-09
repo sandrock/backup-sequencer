@@ -179,7 +179,7 @@ Reports
 With `notify.enabled`, each run emails its report via `swaks`: the same lines as
 `bseq show <run>` (per service the outcome, size, archive id, step durations,
 skip reasons and warnings, then the deletions). The subject carries the outcome,
-`backup OK ok=5 failed=0 <run>` or `backup FAIL ...`. Sending every run acts as a
+`backup OK ok=5; <run>` or `backup FAIL ok=4 failed=1; <run>`. Sending every run acts as a
 dead-man's-switch: no email means the run did not happen. The report holds no
 secrets, but it names your services and paths: mind where the mail goes.
 
